@@ -62,7 +62,7 @@ label{display:block;font-size:12px;color:var(--mut);margin:12px 0 5px 4px}
 <div id="app"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
 // ====== ISI DENGAN DATA PROYEK SUPABASE ANDA (Project Settings > API) ======
 const SUPABASE_URL = 'https://xesrmnordqzuvmrtwvya.supabase.co';
@@ -233,21 +233,52 @@ function detail(r) {
   };
 }
 
-/* ---------- Export Excel ---------- */
-function exportXlsx() {
+/* ---------- Export Excel (foto tampil di sel) ---------- */
+async function thumb(url, max = 240) {
+  try {
+    const bmp = await createImageBitmap(await (await fetch(url)).blob());
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return { b64: c.toDataURL('image/jpeg', .7), w: c.width, h: c.height };
+  } catch (e) { return null; }
+}
+
+async function exportXlsx() {
   if (!rows.length) return toast('Tidak ada data di bulan ini');
-  const data = [...rows].sort((a, b) => a.tanggal.localeCompare(b.tanggal));
-  const head = ['Tanggal', 'No Transaksi', 'Keterangan', 'Jenis Pengeluaran', 'Kuantiti', 'Satuan', 'Harga', 'Jumlah', 'Foto Nota'];
-  const aoa = [head, ...data.map(r => [r.tanggal.split('-').reverse().join('/'), r.no_transaksi, r.keterangan, r.jenis,
-    Number(r.kuantiti), r.satuan, Number(r.harga), Number(r.jumlah), r.foto_url ? 'Lihat foto' : '-'])];
-  aoa.push(['', '', '', '', '', '', 'TOTAL', data.reduce((a, r) => a + Number(r.jumlah), 0), '']);
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  data.forEach((r, i) => { if (r.foto_url) ws['I' + (i + 2)].l = { Target: r.foto_url }; });
-  for (let i = 2; i <= aoa.length; i++) ['G', 'H'].forEach(c => { if (ws[c + i] && typeof ws[c + i].v === 'number') ws[c + i].z = '#,##0'; });
-  ws['!cols'] = [{ wch: 12 }, { wch: 18 }, { wch: 34 }, { wch: 18 }, { wch: 9 }, { wch: 9 }, { wch: 14 }, { wch: 16 }, { wch: 12 }];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Pengeluaran');
-  XLSX.writeFile(wb, `Pengeluaran_${month}.xlsx`);
+  const btn = $('#xl'); btn.disabled = true; btn.textContent = 'Menyiapkan…';
+  try {
+    const data = [...rows].sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+    const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Pengeluaran');
+    ws.columns = [['Tanggal', 12], ['No Transaksi', 18], ['Keterangan', 34], ['Jenis Pengeluaran', 18], ['Kuantiti', 9],
+      ['Satuan', 9], ['Harga', 14], ['Jumlah', 16], ['Foto Nota', 22]].map(([header, width]) => ({ header, width }));
+    const hr = ws.getRow(1); hr.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    hr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F4C5C' } };
+    hr.alignment = { vertical: 'middle', horizontal: 'center' }; hr.height = 24;
+    const thumbs = await Promise.all(data.map(r => r.foto_url ? thumb(r.foto_url) : null));
+    data.forEach((r, i) => {
+      const row = ws.addRow([r.tanggal.split('-').reverse().join('/'), r.no_transaksi, r.keterangan, r.jenis,
+        Number(r.kuantiti), r.satuan, Number(r.harga), Number(r.jumlah), r.foto_url && !thumbs[i] ? 'Foto gagal dimuat' : '']);
+      row.alignment = { vertical: 'middle', wrapText: true };
+      row.getCell(7).numFmt = row.getCell(8).numFmt = '#,##0';
+      const t = thumbs[i];
+      if (t) {
+        const k = Math.min(135 / t.w, 120 / t.h);
+        const id = wb.addImage({ base64: t.b64, extension: 'jpeg' });
+        ws.addImage(id, { tl: { col: 8.05, row: i + 1.05 }, ext: { width: t.w * k, height: t.h * k } });
+        row.height = 95;
+      } else row.height = 22;
+    });
+    const tot = ws.addRow(['', '', '', '', '', '', 'TOTAL', data.reduce((a, r) => a + Number(r.jumlah), 0)]);
+    tot.font = { bold: true }; tot.getCell(8).numFmt = '#,##0';
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    const buf = await wb.xlsx.writeBuffer();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `Pengeluaran_${month}.xlsx`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch (e) { toast('Gagal membuat Excel'); }
+  btn.disabled = false; btn.textContent = 'Excel';
 }
 
 /* ---------- Mulai ---------- */
